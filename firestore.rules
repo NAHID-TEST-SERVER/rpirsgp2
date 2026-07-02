@@ -1,0 +1,81 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Common Secure Helper Functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'info.rpirsg@gmail.com' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    // Settings Collection Security rules
+    match /settings/{settingId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    // Blood Requests Collection
+    match /bloodRequests/{requestId} {
+      allow read: if true;
+      allow create: if isSignedIn();
+      allow update: if isSignedIn() && (
+        resource.data.creatorId == request.auth.uid ||
+        (request.resource.data.status == 'booked' && 
+         resource.data.status == 'active' &&
+         request.resource.data.bookedBy == request.auth.uid)
+      );
+
+      match /private/info {
+        allow read: if isSignedIn() && (
+          get(/databases/$(database)/documents/bloodRequests/$(requestId)).data.creatorId == request.auth.uid ||
+          (
+            get(/databases/$(database)/documents/bloodRequests/$(requestId)).data.bookedBy != null &&
+            get(/databases/$(database)/documents/bloodRequests/$(requestId)).data.bookedBy == request.auth.uid
+          )
+        );
+        allow write: if isSignedIn() && request.auth.uid == get(/databases/$(database)/documents/bloodRequests/$(requestId)).data.creatorId;
+      }
+    }
+    
+    // Users Collection Security rules
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if isSignedIn() && request.auth.uid == userId;
+      allow update: if isSignedIn() && (
+        request.auth.uid == userId || 
+        isAdmin() ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'likedBy', 'diamonds']))
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Donors Collection
+    match /donors/{donorId} {
+      allow read: if true;
+      allow write: if isAdmin() || (isSignedIn() && request.auth.uid == donorId);
+    }
+
+    // Moderators Collection Security rules
+    match /moderators/{modId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Posts Collection Security rules
+    match /posts/{postId} {
+      allow read: if true;
+      allow create, update: if isSignedIn();
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.authorId == request.auth.uid);
+    }
+  }
+}
